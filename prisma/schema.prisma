@@ -1,0 +1,329 @@
+// SYSTEM QUEST data model.
+// Target: MySQL / MariaDB (Hostinger web hosting). The schema avoids engine-specific
+// features so it can be switched to PostgreSQL by changing the provider + adapter.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+// ───────────────────────────── Identity ─────────────────────────────
+
+model User {
+  id            String    @id @default(cuid())
+  username      String    @unique @db.VarChar(32)
+  displayName   String    @db.VarChar(48)
+  passwordHash  String?   @db.VarChar(255)
+  isGuest       Boolean   @default(true)
+  level         Int       @default(1)
+  xp            Int       @default(0)
+  coins         Int       @default(0)
+  streak        Int       @default(0)
+  longestStreak Int       @default(0)
+  lastActiveDay String?   @db.VarChar(10) // YYYY-MM-DD in the player's time zone
+  timeZone      String    @default("UTC") @db.VarChar(64)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  sessions          Session[]
+  gameSessions      GameSession[]
+  attempts          AnswerAttempt[]
+  masteries         Mastery[]
+  revisionItems     RevisionItem[]
+  achievements      UserAchievement[]
+  bookmarks         Bookmark[]
+  downloads         OfflineDownload[]
+  chapterProgress   ChapterProgress[]
+  dailyCompletions  UserDailyChallenge[]
+  rewards           RewardLedger[]
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  userId     String
+  tokenHash  String   @unique @db.Char(64)
+  userAgent  String?  @db.VarChar(255)
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// ───────────────────────────── Learning content ─────────────────────────────
+// Content is authored as typed files in src/content and synchronised into these
+// tables at boot (see src/server/content-sync.ts). The tables give attempts,
+// mastery and progress real foreign keys.
+
+model World {
+  id          String    @id @db.VarChar(64)
+  title       String    @db.VarChar(120)
+  description String    @db.Text
+  sequence    Int
+  chapters    Chapter[]
+
+  @@index([sequence])
+}
+
+model Chapter {
+  id            String   @id @db.VarChar(64)
+  worldId       String   @db.VarChar(64)
+  title         String   @db.VarChar(160)
+  sequence      Int
+  difficulty    Int
+  isPlayable    Boolean  @default(false)
+  bookReference String?  @db.VarChar(160)
+  world         World    @relation(fields: [worldId], references: [id], onDelete: Cascade)
+  topics        Topic[]
+  prerequisites ChapterPrerequisite[] @relation("ChapterRequires")
+  unlocks       ChapterPrerequisite[] @relation("ChapterUnlocks")
+  gameSessions  GameSession[]
+  progress      ChapterProgress[]
+  downloads     OfflineDownload[]
+
+  @@index([worldId, sequence])
+}
+
+model ChapterPrerequisite {
+  chapterId      String  @db.VarChar(64)
+  prerequisiteId String  @db.VarChar(64)
+  chapter        Chapter @relation("ChapterRequires", fields: [chapterId], references: [id], onDelete: Cascade)
+  prerequisite   Chapter @relation("ChapterUnlocks", fields: [prerequisiteId], references: [id], onDelete: Cascade)
+
+  @@id([chapterId, prerequisiteId])
+  @@index([prerequisiteId])
+}
+
+model Topic {
+  id          String     @id @db.VarChar(64)
+  chapterId   String     @db.VarChar(64)
+  title       String     @db.VarChar(160)
+  description String     @db.Text
+  chapter     Chapter    @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  articles    Article[]
+  questions   Question[]
+  masteries   Mastery[]
+
+  @@index([chapterId])
+}
+
+model Article {
+  id                String     @id @db.VarChar(64)
+  topicId           String     @db.VarChar(64)
+  title             String     @db.VarChar(200)
+  content           Json
+  estimatedReadTime Int
+  references        Json
+  topic             Topic      @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  bookmarks         Bookmark[]
+
+  @@index([topicId])
+}
+
+model Question {
+  id               String   @id @db.VarChar(64)
+  topicId          String   @db.VarChar(64)
+  round            String   @db.VarChar(24)
+  question         String   @db.Text
+  options          Json
+  correctAnswer    String   @db.VarChar(8)
+  explanation      String   @db.Text
+  difficulty       Int
+  sourceReferences Json
+  topic            Topic    @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  attempts         AnswerAttempt[]
+  revisionItems    RevisionItem[]
+
+  @@index([topicId])
+}
+
+// ───────────────────────────── Game ─────────────────────────────
+
+model GameSession {
+  id           String    @id @default(cuid())
+  userId       String
+  chapterId    String    @db.VarChar(64)
+  gameType     String    @db.VarChar(32)
+  score        Int       @default(0)
+  xpEarned     Int       @default(0)
+  correctCount Int       @default(0)
+  wrongCount   Int       @default(0)
+  startedAt    DateTime  @default(now())
+  completedAt  DateTime?
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chapter      Chapter   @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  attempts     AnswerAttempt[]
+
+  @@index([userId, completedAt])
+  @@index([chapterId])
+}
+
+model AnswerAttempt {
+  id              String       @id @default(cuid())
+  userId          String
+  questionId      String       @db.VarChar(64)
+  gameSessionId   String?
+  clientAttemptId String       @db.VarChar(64) // idempotency key generated on the device
+  selectedAnswer  String       @db.VarChar(8)
+  isCorrect       Boolean
+  mode            String       @db.VarChar(16) // battle | revision | daily
+  xpAwarded       Int          @default(0)
+  attemptedAt     DateTime     @default(now())
+  answeredOffline Boolean      @default(false)
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  question        Question     @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  gameSession     GameSession? @relation(fields: [gameSessionId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, clientAttemptId])
+  @@index([userId, questionId])
+  @@index([userId, attemptedAt])
+  @@index([gameSessionId])
+}
+
+// ───────────────────────────── Progression ─────────────────────────────
+
+model Mastery {
+  userId         String
+  topicId        String    @db.VarChar(64)
+  masteryScore   Float     @default(0) // 0..100
+  correctCount   Int       @default(0)
+  wrongCount     Int       @default(0)
+  delayedCorrect Int       @default(0) // correct answers given >= 1 day after the previous attempt
+  lastReviewedAt DateTime?
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  topic          Topic     @relation(fields: [topicId], references: [id], onDelete: Cascade)
+
+  @@id([userId, topicId])
+  @@index([topicId])
+}
+
+model ChapterProgress {
+  userId          String
+  chapterId       String    @db.VarChar(64)
+  status          String    @default("in_progress") @db.VarChar(16) // in_progress | completed
+  stars           Int       @default(0)
+  bestScore       Int       @default(0)
+  bestAccuracy    Int       @default(0)
+  completedRounds Json
+  completedAt     DateTime?
+  updatedAt       DateTime  @updatedAt
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chapter         Chapter   @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+
+  @@id([userId, chapterId])
+  @@index([chapterId])
+}
+
+model Achievement {
+  id          String            @id @db.VarChar(64)
+  title       String            @db.VarChar(120)
+  description String            @db.VarChar(255)
+  icon        String            @db.VarChar(16)
+  rewardXp    Int               @default(0)
+  rewardCoins Int               @default(0)
+  users       UserAchievement[]
+}
+
+model UserAchievement {
+  userId        String
+  achievementId String      @db.VarChar(64)
+  earnedAt      DateTime    @default(now())
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievement   Achievement @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+
+  @@id([userId, achievementId])
+}
+
+// Every XP/coin grant is written here first with a deterministic key, so a
+// replayed request or a re-synced offline batch can never pay out twice.
+model RewardLedger {
+  id        String   @id @default(cuid())
+  userId    String
+  rewardKey String   @db.VarChar(128)
+  xp        Int      @default(0)
+  coins     Int      @default(0)
+  reason    String   @db.VarChar(64)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, rewardKey])
+  @@index([userId, createdAt])
+}
+
+// ───────────────────────────── Revision ─────────────────────────────
+
+model RevisionItem {
+  userId         String
+  questionId     String   @db.VarChar(64)
+  status         String   @default("wrong") @db.VarChar(16) // wrong | learning | mastered
+  box            Int      @default(0) // Leitner box 0..5
+  lastSelected   String?  @db.VarChar(8)
+  wrongCount     Int      @default(0)
+  correctStreak  Int      @default(0)
+  dueAt          DateTime @default(now())
+  firstWrongAt   DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  question       Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@id([userId, questionId])
+  @@index([userId, status, dueAt])
+}
+
+// ───────────────────────────── Library & offline ─────────────────────────────
+
+model Bookmark {
+  userId    String
+  articleId String   @db.VarChar(64)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  article   Article  @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, articleId])
+}
+
+model OfflineDownload {
+  userId         String
+  chapterId      String   @db.VarChar(64)
+  contentVersion String   @db.VarChar(64)
+  downloadedAt   DateTime @default(now())
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chapter        Chapter  @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+
+  @@id([userId, chapterId])
+}
+
+// PendingSync lives on the device (IndexedDB, see src/client/offline-db.ts).
+// The server side of it is the (userId, clientAttemptId) unique key above.
+
+model DailyChallenge {
+  id          String               @id @db.VarChar(10) // YYYY-MM-DD (UTC)
+  questionIds Json
+  bonusXp     Int                  @default(30)
+  createdAt   DateTime             @default(now())
+  completions UserDailyChallenge[]
+}
+
+model UserDailyChallenge {
+  userId      String
+  challengeId String         @db.VarChar(10)
+  correct     Int            @default(0)
+  completedAt DateTime       @default(now())
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  challenge   DailyChallenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+
+  @@id([userId, challengeId])
+}
+
+model AppMeta {
+  key       String   @id @db.VarChar(64)
+  value     String   @db.Text
+  updatedAt DateTime @updatedAt
+}

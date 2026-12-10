@@ -1,6 +1,12 @@
 node_modules/
+.next/
+out/
 dist/
 .env
 .env.*
 !.env.example
 .DS_Store
+*.tsbuildinfo
+next-env.d.ts
+src/generated/
+public/sw.js
