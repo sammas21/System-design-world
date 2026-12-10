@@ -7,14 +7,15 @@
     "node": ">=20.19"
   },
   "scripts": {
-    "dev": "next dev",
-    "build": "prisma generate && node scripts/gen-migrations.mjs && node scripts/gen-sw.mjs && next build",
+    "dev": "next dev --webpack",
+    "build": "prisma generate && node scripts/gen-migrations.mjs && node scripts/gen-sw.mjs && next build --webpack",
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "node --test --experimental-strip-types tests/*.test.ts",
     "db:diff": "prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script"
   },
   "dependencies": {
+    "@next/swc-wasm-nodejs": "^16.5.1",
     "@prisma/adapter-mariadb": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "@tailwindcss/postcss": "^4.3.5",

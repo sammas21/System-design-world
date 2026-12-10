@@ -1,4 +1,5 @@
-import type { NextConfig } from "next";
+// Plain ESM config (not next.config.ts): Hostinger's build image has an older
+// glibc, so Next falls back to the WASM SWC build, which can't transpile a TS config.
 
 const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
@@ -7,7 +8,8 @@ const securityHeaders = [
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
 ];
 
-const nextConfig: NextConfig = {
+/** @type {import('next').NextConfig} */
+const nextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
   serverExternalPackages: ["mariadb", "@prisma/adapter-mariadb"],
